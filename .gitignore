@@ -18,9 +18,14 @@ __pycache__/
 # Personal financial data
 data/
 uploads/
-*.csv
-*.xlsx
-*.xls
+
+# Database files
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 
 # OS files
 .DS_Store
