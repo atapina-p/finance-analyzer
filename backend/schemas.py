@@ -39,3 +39,46 @@ class TransactionResponse(BaseModel):
 class DeleteResponse(BaseModel):
     message: str
     transaction_id: int
+
+# схема ответа при загрузке банковской выписки
+class UploadResponse(BaseModel):
+    message: str
+    file_id: int
+    filename: str
+    total_transactions: int
+    accepted_transactions: int
+    rejected_transactions: int
+
+# схема ответа при классификации транзакций
+class ClassificationResponse(BaseModel):
+    classified: int
+    unknown: int
+    skipped_transfers: int
+
+# схема общей финансовой статистики
+class AnalyticsSummaryResponse(BaseModel):
+    currency: str
+    income: float
+    expenses: float
+    average_purchase: float
+    by_category: dict[str, float]
+    by_day: dict[str, float]
+    by_month: dict[str, float]
+    largest_categories: dict[str, float]
+
+# схема сравнения двух периодов
+class ComparisonResponse(BaseModel):
+    first: AnalyticsSummaryResponse
+    second: AnalyticsSummaryResponse
+    difference: float
+    change_percent: float | None
+
+# схема необычной операции
+class AnomalyResponse(BaseModel):
+    id: int
+    date: datetime
+    description: str
+    category: str
+    amount: float
+    currency: str
+    reason: str
