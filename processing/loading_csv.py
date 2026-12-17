@@ -23,9 +23,6 @@ def load(file_path):
         if df_main['description'].isna().all():
             print('Нет описания операций в приложенном файле')
             return
-        if df_main['category'].isna().all():
-            print('Нет категорий операций в приложенном файле')
-            return
         if df_main['amount'].isna().all():
             print('Нет величины операций в приложенном файле')
             return
