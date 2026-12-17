@@ -7,6 +7,7 @@ from database.utils import (
     calculate_file_hash,
     rubles_to_kopecks
 )
+from backend.services.classification_service import classify_transactions
 from processing.loading_csv import load
 from processing.cleaning_data import clean_transactions
 
@@ -65,6 +66,7 @@ def import_statement(db: Session, file: BinaryIO, filename: str, bank: str) -> d
         for data in transactions_data
     ]
     crud.create_transactions(db, transactions)
+    classify_transactions(db, transactions)
     db.commit()
     return {
         "message": "Выписка успешно загружена",

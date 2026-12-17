@@ -1,11 +1,14 @@
 from datetime import datetime
 from typing import Literal
-
+import pandas as pd
+from processing.categories import transfer_mask
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from backend.services.classification_service import classify_existing_transactions
 from backend.dependencies import get_db
 from backend.schemas import (
+    ClassificationResponse,
     TransactionResponse,
     TransactionCategoryUpdate,
     DeleteResponse
@@ -39,6 +42,13 @@ def get_transactions(date_from: datetime | None = None,
         sort_by=sort_by, descending=descending, offset=offset, limit=limit
     )
 
+# автоматическая классификация сохранённых транзакций
+@router.post("/classify", response_model=ClassificationResponse)
+def classify_transactions(db: Session = Depends(get_db)):
+    result = classify_existing_transactions(db)
+    db.commit()
+    return result
+
 # получение одной транзакции
 @router.get("/{transaction_id}", response_model=TransactionResponse)
 def get_transaction(transaction_id: int, db: Session = Depends(get_db)):
@@ -49,15 +59,24 @@ def get_transaction(transaction_id: int, db: Session = Depends(get_db)):
 
 # изменение категории транзакции
 @router.patch("/{transaction_id}", response_model=TransactionResponse)
-def update_transaction_category(transaction_id: int, data: TransactionCategoryUpdate,
-                                db: Session = Depends(get_db)):
+def update_transaction_category(transaction_id: int, data: TransactionCategoryUpdate, db: Session = Depends(get_db)):
+    transaction = crud.get_transaction(db, transaction_id)
+    if transaction is None:
+        raise HTTPException(status_code=404, detail="Транзакция не найдена")
+    if transaction.type != "expense":
+        raise HTTPException(status_code=400, detail="Категорию можно изменить только у расхода")
+
+    df = pd.DataFrame([{
+        "description": transaction.description,
+        "category": transaction.bank_category
+    }])
+    if transfer_mask(df).iloc[0]:
+        raise HTTPException(status_code=400, detail="Нельзя изменить категорию перевода")
+    
     try:
-        transaction = crud.update_transaction_category(
-            db=db, transaction_id=transaction_id, category_id=data.category_id
-        )
+        transaction = crud.update_transaction_category(db=db, transaction_id=transaction_id, category_id=data.category_id)
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))
-
     if transaction is None:
         raise HTTPException(status_code=404, detail="Транзакция не найдена")
     db.commit()
