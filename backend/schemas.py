@@ -39,3 +39,12 @@ class TransactionResponse(BaseModel):
 class DeleteResponse(BaseModel):
     message: str
     transaction_id: int
+
+# схема ответа при загрузке банковской выписки
+class UploadResponse(BaseModel):
+    message: str
+    file_id: int
+    filename: str
+    total_transactions: int
+    accepted_transactions: int
+    rejected_transactions: int

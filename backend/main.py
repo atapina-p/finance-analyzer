@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
 from backend.dependencies import get_db
-from backend.routers import categories, transactions
+from backend.routers import categories, transactions, upload
 from database.init_db import init_db
 
 @asynccontextmanager
@@ -22,6 +22,7 @@ app = FastAPI(
 )
 app.include_router(categories.router)
 app.include_router(transactions.router)
+app.include_router(upload.router)
 
 # главная страница API
 @app.get("/", tags=["General"])
