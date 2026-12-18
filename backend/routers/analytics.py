@@ -2,8 +2,8 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from backend.dependencies import get_db
-from backend.schemas import AnalyticsSummaryResponse, ComparisonResponse, AnomalyResponse
-from backend.services.analytics_service import get_summary, get_comparison, get_anomalies
+from backend.schemas import AnalyticsSummaryResponse, ComparisonResponse, AnomalyResponse, DailyDetailsResponse
+from backend.services.analytics_service import get_summary, get_comparison, get_anomalies, get_day_details
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
@@ -30,3 +30,8 @@ def anomalies(date_from: date | None = None, date_to: date | None = None, min_hi
         return get_anomalies(db, date_from, date_to, min_history)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
+
+# получение расходов за конкретный день
+@router.get("/day", response_model=DailyDetailsResponse)
+def day_details(day: date, db: Session = Depends(get_db)):
+    return get_day_details(db, day)

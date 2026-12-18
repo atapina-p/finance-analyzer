@@ -67,3 +67,27 @@ def get_comparison(db: Session, first_start: date, first_end: date, second_start
 def get_anomalies(db: Session, date_from: date | None = None, date_to: date | None = None, min_history: int = 4) -> list:
     df = get_analytics_data(db, date_from, date_to)
     return find_anomalies(df, min_history=min_history)
+
+# детализация расходов за день
+def get_day_details(db: Session, day: date) -> dict:
+    df = get_analytics_data(db, day, day)
+    summary = round_summary(analyze_expenses(df, currency="RUB"))
+    expenses = df.loc[(df["amount"] < 0) & ~transfer_mask(df)]
+    expenses = expenses.sort_values(["date", "id"], ascending=False)
+
+    transactions = [{
+        "id": row.id,
+        "date": row.date,
+        "description": row.description,
+        "category": row.category or UNKNOWN,
+        "amount": round(-float(row.amount), 2)
+    } for row in expenses.itertuples(index=False)]
+
+    return {
+        "day": day,
+        "currency": "RUB",
+        "total": summary["expenses"],
+        "count": len(transactions),
+        "by_category": summary["by_category"],
+        "transactions": transactions
+    }

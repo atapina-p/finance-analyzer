@@ -82,3 +82,20 @@ class AnomalyResponse(BaseModel):
     amount: float
     currency: str
     reason: str
+
+# отдельный расход за день
+class DailyExpenseResponse(BaseModel):
+    id: int
+    date: datetime
+    description: str
+    category: str
+    amount: float
+
+# детализация ежедневных расходов
+class DailyDetailsResponse(BaseModel):
+    day: DateType
+    currency: str
+    total: float
+    count: int
+    by_category: dict[str, float]
+    transactions: list[DailyExpenseResponse]
