@@ -1,8 +1,11 @@
 from datetime import datetime, date
 from typing import Literal
-from sqlalchemy import select, func, case, delete
+from sqlalchemy import select, func, case, delete, update
 from sqlalchemy.orm import Session, selectinload
-from database.models import Transaction, Category, UploadedFile
+from sqlalchemy.exc import IntegrityError
+from database.models import Transaction, Category, CategoryRule, DeletedCategory, UploadedFile
+from database.category_names import category_key, canonical_category
+from processing.categories import normalize_description
 
 # получение категории по ID
 def get_category(db: Session, category_id: int) -> Category | None:
@@ -10,7 +13,8 @@ def get_category(db: Session, category_id: int) -> Category | None:
 
 # получение категории по названию
 def get_category_by_name(db: Session, name: str) -> Category | None:
-    statement = select(Category).where(Category.name == name)
+    key = category_key(canonical_category(name))
+    statement = select(Category).where(Category.name_key == key)
     return db.scalar(statement)
 
 # получение всех категорий
@@ -19,17 +23,63 @@ def get_categories(db: Session) -> list[Category]:
     return list(db.scalars(statement).all())
 
 # создание категории
-def create_category(db: Session, name: str) -> Category:
-    name = name.strip()
+def create_category(db: Session, name: str, *, permanent: bool = False) -> Category:
+    name = canonical_category(name.strip())
     if not name or len(name) > 100:
         raise ValueError("Некорректное название категории")
+    removed = db.get(DeletedCategory, category_key(name))
+    if removed is not None:
+        if permanent:
+            db.delete(removed)
+            db.flush()
+        else:
+            return get_category_by_name(db, "Другое")
     category = get_category_by_name(db, name)
     if category is not None:
+        if permanent:
+            category.is_permanent = True
         return category
-    category = Category(name=name)
-    db.add(category)
-    db.flush()
+    try:
+        with db.begin_nested():
+            category = Category(name=name, name_key=category_key(name), is_permanent=permanent)
+            db.add(category)
+            db.flush()
+    except IntegrityError:
+        # Другая сессия могла создать категорию после первоначальной проверки.
+        category = get_category_by_name(db, name)
+        if category is None:
+            raise
+        if permanent:
+            category.is_permanent = True
     return category
+
+
+def delete_category(db: Session, category_id: int) -> int | None:
+    category = get_category(db, category_id)
+    if category is None:
+        return None
+    other = get_category_by_name(db, "Другое")
+    if category.id == other.id:
+        raise ValueError("Категорию «Другое» удалить нельзя")
+    if db.get(DeletedCategory, category.name_key) is None:
+        db.add(DeletedCategory(name_key=category.name_key))
+    result = db.execute(update(Transaction).where(Transaction.category_id == category_id).values(category_id=other.id))
+    db.execute(delete(CategoryRule).where(CategoryRule.category_id == category_id))
+    db.execute(delete(Category).where(Category.id == category_id))
+    db.flush()
+    return result.rowcount
+
+
+def remember_category(db: Session, transaction: Transaction, category: Category):
+    key = normalize_description(transaction.description)
+    if not key or key == "нет описания":
+        return
+    category.is_permanent = True
+    rule = db.get(CategoryRule, key)
+    if rule is None:
+        db.add(CategoryRule(description_key=key, category_id=category.id))
+    else:
+        rule.category_id = category.id
 
 # поиск загруженного файла по хешу
 def get_uploaded_file_by_hash(db: Session, file_hash: str) -> UploadedFile | None:
@@ -135,6 +185,7 @@ def update_transaction_category(db: Session, transaction_id: int,
         raise ValueError("Категория не найдена")
     transaction.category = category
     transaction.is_category_manual = True
+    remember_category(db, transaction, category)
     db.flush()
     return transaction
 
@@ -175,6 +226,13 @@ def delete_uploaded_file(db: Session, file_id: int) -> int | None:
     source = db.get(UploadedFile, file_id)
     if source is None or source.file_hash == MANUAL_FILE_HASH:
         return None
+    affected = select(Transaction.category_id).where(Transaction.source_file_id == file_id, Transaction.category_id.is_not(None))
+    category_ids = list(db.scalars(affected).all())
     result = db.execute(delete(Transaction).where(Transaction.source_file_id == file_id))
     db.execute(delete(UploadedFile).where(UploadedFile.id == file_id))
+    if category_ids:
+        db.execute(delete(Category).where(
+            Category.id.in_(category_ids), Category.is_permanent.is_(False),
+            ~Category.transactions.any(),
+        ))
     return result.rowcount

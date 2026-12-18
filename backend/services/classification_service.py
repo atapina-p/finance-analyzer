@@ -4,8 +4,9 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from database import crud
-from database.models import Transaction
-from processing.categories import categorize_transactions, transfer_mask, UNKNOWN
+from database.models import Transaction, Category, CategoryRule
+from database.category_names import canonical_category
+from processing.categories import categorize_transactions, transfer_mask, normalize_description, UNKNOWN
 from processing.ml_classification import MODEL_PATH
 
 # загрузка обученной модели
@@ -38,14 +39,18 @@ def classify_transactions(db: Session, transactions: list[Transaction]) -> dict:
         return result
 
     classified_df = categorize_transactions(df, model=get_model())
+    rules = dict(db.execute(select(CategoryRule.description_key, Category.name).join(Category, Category.id == CategoryRule.category_id)).all())
     categories = {}
     for index, row in classified_df.iterrows():
-        category_name = row["category"]
+        description_key = normalize_description(row["description"])
+        category_name = rules.get(description_key, row["category"])
+        is_unknown = category_name == UNKNOWN
+        category_name = canonical_category(category_name)
         if category_name not in categories:
             categories[category_name] = crud.create_category(db, category_name)
 
         candidates[index].category = categories[category_name]
-        if category_name == UNKNOWN:
+        if is_unknown:
             result["unknown"] += 1
         else:
             result["classified"] += 1

@@ -5,7 +5,7 @@ from decimal import Decimal
 from math import ceil
 from pathlib import Path
 from processing.banks import BANKS, PDF_BANK, MANUAL_BANKS
-from frontend.api_client import api_request
+from frontend.api_client import APIError, api_request
 from frontend.charts import (
     category_chart, daily_chart, category_colors,
     monthly_chart, comparison_chart, show_chart
@@ -74,11 +74,11 @@ def overview_page(available: tuple | None):
     metric_cards([
         ("Доходы", money(income)),
         ("Расходы", money(expenses)),
-        ("Сальдо", money(income - expenses)),
+        ("Доходы − расходы", money(income - expenses)),
         ("Средняя покупка", money(summary["average_purchase"]))
     ])
 
-    st.caption("Статистика рассчитана без операций, распознанных как переводы")
+    st.info("Переводы не учитываются в аналитике. Чтобы учесть перевод как расход, назначьте ему категорию на странице «Транзакции».", icon="ℹ️")
     with st.container(border=True):
         st.subheader("Структура расходов")
         st.markdown(f"**Всего: {money(expenses)}**")
@@ -221,18 +221,42 @@ def transactions_page(available: tuple | None):
         st.success(f"Распознано: {result['classified']}, не определено: {result['unknown']}")
 
     with st.expander("Создать категорию"):
-        with st.form("create_category"):
+        st.caption("После создания назначьте категорию операции: приложение запомнит выбор для следующих операций с таким же описанием.")
+        form_version = st.session_state.get("category_form_version", 0)
+        with st.form(f"create_category_{form_version}"):
             name = st.text_input("Название категории")
             submitted = st.form_submit_button("Создать")
         if submitted:
             if name.strip():
-                api_request("POST", "/categories", json={"name": name.strip()})
-                st.success("Категория создана")
+                try:
+                    api_request("POST", "/categories", json={"name": name.strip()})
+                except APIError as error:
+                    st.warning(str(error).removeprefix("Ошибка 409: "))
+                else:
+                    st.session_state.category_form_version = form_version + 1
+                    st.session_state.category_notice = "Категория создана"
+                    st.rerun()
             else:
                 st.warning("Введите название категории")
 
+    if notice := st.session_state.pop("category_notice", None):
+        st.success(notice)
+
     categories = api_request("GET", "/categories")
     category_names = {c["id"]: c["name"] for c in categories}
+
+    with st.expander("Удалить категорию"):
+        removable = {category_id: name for category_id, name in category_names.items() if name.casefold() != "другое"}
+        if removable:
+            remove_id = st.selectbox("Категория для удаления", list(removable), format_func=lambda x: removable[x])
+            st.caption("Операции этой категории перейдут в «Другое»; сама категория не появится снова автоматически.")
+            confirmed = st.checkbox("Подтверждаю удаление категории", key=f"confirm_category_delete_{remove_id}")
+            if st.button("Удалить категорию", disabled=not confirmed):
+                result = api_request("DELETE", f"/categories/{remove_id}")
+                st.session_state.notice = f"Категория удалена. Операций перенесено в «Другое»: {result['moved_transactions']}"
+                st.rerun()
+        else:
+            st.caption("Нет категорий для удаления")
 
     manual_transaction_form(category_names)
 
@@ -254,6 +278,8 @@ def transactions_page(available: tuple | None):
     if st.session_state.get("transaction_filters") != params:
         st.session_state.transaction_filters = params.copy()
         st.session_state.transaction_page = 0
+        st.session_state.batch_selected = {}
+        st.session_state.batch_selection_version = st.session_state.get("batch_selection_version", 0) + 1
 
     page = st.session_state.get("transaction_page", 0)
     page_size = 20
@@ -301,23 +327,51 @@ def transactions_page(available: tuple | None):
         st.session_state.transaction_page = page + 1
         st.rerun()
 
-    st.subheader("Управление операцией")
+    st.subheader("Управление операциями")
     transaction_map = {t["id"]: t for t in transactions}
-    transaction_id = st.selectbox("Выберите операцию", list(transaction_map),
-                                  format_func=lambda x: f"#{x} — {transaction_map[x]['description']}")
-    transaction = transaction_map[transaction_id]
-
-    if transaction["type"] == "expense" and categories:
+    previous_selection = st.session_state.get('batch_selected', {})
+    selected = dict(previous_selection) if isinstance(previous_selection, dict) else {}
+    version = st.session_state.get('batch_selection_version', 0)
+    current = st.multiselect(
+        "Выберите операции на этой странице", list(transaction_map),
+        default=[transaction_id for transaction_id in transaction_map if transaction_id in selected],
+        format_func=lambda transaction_id: (
+            f"#{transaction_id} — {transaction_map[transaction_id]['description']} · {transaction_map[transaction_id]['date'][:10]} · "
+            f"{'Доход' if transaction_map[transaction_id]['type'] == 'income' else 'Расход'} "
+            f"{money(transaction_map[transaction_id]['amount'] / 100)}"
+        ),
+        key=f"batch_selection_{version}_{page}"
+    )
+    for transaction_id in transaction_map:
+        selected.pop(transaction_id, None)
+    selected.update({transaction_id: transaction_map[transaction_id]['type'] for transaction_id in current})
+    st.session_state.batch_selected = selected
+    selected_ids = sorted(selected)
+    st.caption(f"Выбрано операций: {len(selected_ids)}. Можно выбирать на разных страницах; при изменении фильтров выбор сбросится.")
+    too_many = len(selected_ids) > 1000
+    if too_many:
+        st.warning("За один раз можно выбрать не больше 1000 операций.")
+    has_income = 'income' in selected.values()
+    if has_income:
+        st.caption("Категорию можно изменить только у расходов. Для этого уберите доходы из выбора.")
+    if categories:
         new_category = st.selectbox("Новая категория", list(category_names), format_func=lambda x: category_names[x])
-        if st.button("Изменить категорию", type="primary"):
-            api_request("PATCH", f"/transactions/{transaction_id}", json={"category_id": new_category})
-            st.session_state.notice = "Категория успешно изменена"
+        if st.button("Изменить категорию", type="primary", disabled=not selected_ids or has_income or too_many):
+            result = api_request("PATCH", "/transactions/categories/bulk", json={
+                "transaction_ids": selected_ids, "category_id": new_category
+            })
+            st.session_state.notice = f"Категория изменена для операций: {result['updated']}"
+            st.session_state.batch_selected = {}
+            st.session_state.batch_selection_version = version + 1
             st.rerun()
 
-    confirm = st.checkbox("Подтверждаю удаление операции", key=f"delete_{transaction_id}")
-    if st.button("Удалить транзакцию", disabled=not confirm):
-        api_request("DELETE", f"/transactions/{transaction_id}")
-        st.session_state.notice = "Транзакция успешно удалена"
+    confirmation_key = f"confirm_batch_delete_{version}_{'_'.join(map(str, selected_ids))}"
+    confirm = st.checkbox("Подтверждаю удаление выбранных операций", key=confirmation_key, disabled=not selected_ids)
+    if st.button("Удалить выбранные операции", disabled=not selected_ids or not confirm or too_many):
+        result = api_request("POST", "/transactions/delete/bulk", json={"transaction_ids": selected_ids})
+        st.session_state.notice = f"Удалено операций: {result['deleted']}"
+        st.session_state.batch_selected = {}
+        st.session_state.batch_selection_version = version + 1
         st.rerun()
 
 # сравнение финансовых периодов
@@ -412,11 +466,10 @@ def anomalies_page(available: tuple | None):
             col2.markdown(f"**{money(abs(anomaly['amount']))}**")
             operation_date = pd.Timestamp(anomaly["date"]).strftime("%d.%m.%Y, %H:%M")
             st.caption(f"{operation_date} · {anomaly['category']}")
-            st.write(f"Типичный расход: **{money(anomaly['median'])}** · Порог: **{money(anomaly['threshold'])}**")
-            with st.expander("Подробнее"):
-                st.text(anomaly["description"])
-                st.caption(f"Сравнение с {anomaly['history_count']} другими расходами той же категории. ID: {anomaly['id']}")
-                st.text(anomaly["reason"])
+            st.write(
+                f"Расход выше границы {money(anomaly['threshold'])}, рассчитанной по "
+                f"{anomaly['history_count']} другим расходам той же категории за выбранный период."
+            )
 
     if limit < len(selected):
         if st.button(f"Показать ещё {min(3, len(selected) - limit)}", width="stretch"):

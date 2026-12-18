@@ -1,7 +1,5 @@
 from datetime import datetime
 from typing import Literal
-import pandas as pd
-from processing.categories import transfer_mask
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -10,7 +8,7 @@ from backend.dependencies import get_db
 from backend.schemas import (
     ClassificationResponse,
     TransactionResponse,
-    TransactionCategoryUpdate,
+    TransactionCategoryUpdate, BulkCategoryUpdate, BulkTransactionSelection,
     DeleteResponse, TransactionCreate, TransactionPageResponse
 )
 from database import crud
@@ -72,8 +70,6 @@ def create_transaction(data: TransactionCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Источник дохода допустим только для дохода")
     if data.category_id is not None and crud.get_category(db, data.category_id) is None:
         raise HTTPException(status_code=404, detail="Категория не найдена")
-    if data.category_id is not None and transfer_mask(pd.DataFrame([{"description": description}])).iloc[0]:
-        raise HTTPException(status_code=400, detail="Нельзя изменить категорию перевода")
     source = crud.get_manual_source(db)
     transaction = crud.create_transaction(
         db, date=data.date, amount=data.amount, description=description, type=data.type,
@@ -82,8 +78,11 @@ def create_transaction(data: TransactionCreate, db: Session = Depends(get_db)):
     )
     if data.category_id is not None:
         transaction.is_category_manual = True
+        crud.remember_category(db, transaction, crud.get_category(db, data.category_id))
     else:
         classify_new_transactions(db, [transaction])
+        if data.type == "expense" and transaction.category is None:
+            transaction.category = crud.create_category(db, "Другое", permanent=True)
     db.commit()
     return crud.get_transaction(db, transaction.id)
 
@@ -102,6 +101,38 @@ def get_transaction(transaction_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Транзакция не найдена")
     return transaction
 
+# изменение категории нескольких расходов одной транзакцией базы данных
+@router.patch("/categories/bulk")
+def update_categories(data: BulkCategoryUpdate, db: Session = Depends(get_db)):
+    ids = list(dict.fromkeys(data.transaction_ids))
+    if any(transaction_id <= 0 for transaction_id in ids):
+        raise HTTPException(status_code=422, detail="Некорректный ID операции")
+    if crud.get_category(db, data.category_id) is None:
+        raise HTTPException(status_code=404, detail="Категория не найдена")
+    transactions = [crud.get_transaction(db, transaction_id) for transaction_id in ids]
+    if any(transaction is None for transaction in transactions):
+        raise HTTPException(status_code=404, detail="Одна из операций не найдена")
+    if any(transaction.type != "expense" for transaction in transactions):
+        raise HTTPException(status_code=400, detail="Категорию можно изменить только у расходов")
+    for transaction_id in ids:
+        crud.update_transaction_category(db, transaction_id, data.category_id)
+    db.commit()
+    return {"updated": len(ids)}
+
+
+@router.post("/delete/bulk")
+def delete_transactions(data: BulkTransactionSelection, db: Session = Depends(get_db)):
+    ids = list(dict.fromkeys(data.transaction_ids))
+    if any(transaction_id <= 0 for transaction_id in ids):
+        raise HTTPException(status_code=422, detail="Некорректный ID операции")
+    transactions = [crud.get_transaction(db, transaction_id) for transaction_id in ids]
+    if any(transaction is None for transaction in transactions):
+        raise HTTPException(status_code=404, detail="Одна из операций не найдена")
+    for transaction in transactions:
+        db.delete(transaction)
+    db.commit()
+    return {"deleted": len(ids)}
+
 # изменение категории транзакции
 @router.patch("/{transaction_id}", response_model=TransactionResponse)
 def update_transaction_category(transaction_id: int, data: TransactionCategoryUpdate, db: Session = Depends(get_db)):
@@ -111,13 +142,6 @@ def update_transaction_category(transaction_id: int, data: TransactionCategoryUp
     if transaction.type != "expense":
         raise HTTPException(status_code=400, detail="Категорию можно изменить только у расхода")
 
-    df = pd.DataFrame([{
-        "description": transaction.description,
-        "category": transaction.bank_category
-    }])
-    if transfer_mask(df).iloc[0]:
-        raise HTTPException(status_code=400, detail="Нельзя изменить категорию перевода")
-    
     try:
         transaction = crud.update_transaction_category(db=db, transaction_id=transaction_id, category_id=data.category_id)
     except ValueError as error:

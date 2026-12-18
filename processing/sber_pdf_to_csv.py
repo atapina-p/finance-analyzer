@@ -37,7 +37,8 @@ def parse_pdf(pdf_path):
     with (fitz.open(stream=pdf_path, filetype="pdf") if isinstance(pdf_path, bytes) else fitz.open(pdf_path)) as pdf:
         if pdf.needs_pass:
             raise ValueError("PDF защищён паролем")
-        if not pdf or "Выписка по счёту дебетовой карты" not in pdf[0].get_text():
+        titles = ("Выписка по счёту дебетовой карты", "Выписка по платёжному счёту")
+        if not pdf or not any(title in pdf[0].get_text() for title in titles):
             raise ValueError("Это не поддерживаемая выписка")
 
         for page_num, page in enumerate(pdf, start=1):

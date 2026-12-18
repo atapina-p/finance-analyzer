@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     ForeignKey,
     CheckConstraint,
+    Index,
     func
 )
 
@@ -19,9 +20,23 @@ from database.connection import Base
 # таблица категорий
 class Category(Base):
     __tablename__ = "categories"
+    __table_args__ = (Index("ix_categories_name_key", "name_key", unique=True),)
     id: Mapped[int] = mapped_column(Integer,primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    name_key: Mapped[str] = mapped_column(String, nullable=False)
+    is_permanent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     transactions: Mapped[list["Transaction"]] = relationship(back_populates="category")
+
+
+class CategoryRule(Base):
+    __tablename__ = "category_rules"
+    description_key: Mapped[str] = mapped_column(String, primary_key=True)
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"), nullable=False)
+
+
+class DeletedCategory(Base):
+    __tablename__ = "deleted_categories"
+    name_key: Mapped[str] = mapped_column(String, primary_key=True)
 
 # таблица загруженных файлов
 class UploadedFile(Base):
