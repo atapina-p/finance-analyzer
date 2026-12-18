@@ -4,19 +4,20 @@ import re
 import unicodedata
 
 import pandas as pd
+from database.category_names import canonical_category
 
 
 UNKNOWN = 'Не определено'
-CATEGORIES = ['Продукты', 'Транспорт', 'Кафе', 'Покупки', 'Здоровье', 'Развлечения', 'Другое']
+CATEGORIES = ['Продукты', 'Транспорт', 'Кафе и рестораны', 'Здоровье и красота', 'Развлечения', 'Коммунальные услуги, связь и интернет', 'Другое', 'Путешествия', 'Оплата по QR–коду СБП']
 
 KEYWORDS = {
     'Продукты': ['пятёрочка', 'пятерочка', 'pyaterochka', 'магнит', 'magnit', 'лента', 'lenta', 'перекрёсток', 'перекресток', 'вкусвилл', 'супермаркет', 'продукты', 'продуктовый'],
     'Транспорт': ['такси', 'taxi', 'транспорт', 'transport', 'метро', 'автобус', 'трамвай', 'электричка', 'парковка', 'паркинг', 'азс', 'бензин'],
-    'Кафе': ['кафе', 'cafe', 'coffee', 'кофе', 'кофейня', 'ресторан', 'restaurant', 'пиццерия', 'столовая', 'пекарня'],
-    'Покупки': ['wildberries', 'вайлдберриз', 'ozon', 'озон', 'marketplace', 'маркетплейс', 'одежда', 'одежды', 'обувь', 'электроника', 'магазин одежды', 'magazin odezhdy'],
-    'Здоровье': ['аптека', 'apteka', 'pharmacy', 'клиника', 'стоматология', 'больница', 'медцентр', 'лаборатория', 'лекарства'],
+    'Кафе и рестораны': ['кафе', 'cafe', 'coffee', 'кофе', 'кофейня', 'ресторан', 'restaurant', 'пиццерия', 'столовая', 'пекарня'],
+    'Другое': ['wildberries', 'вайлдберриз', 'ozon', 'озон', 'marketplace', 'маркетплейс', 'одежда', 'одежды', 'обувь', 'электроника', 'магазин одежды', 'magazin odezhdy', 'почтовые услуги'],
+    'Здоровье и красота': ['аптека', 'apteka', 'pharmacy', 'клиника', 'стоматология', 'больница', 'медцентр', 'лаборатория', 'лекарства'],
     'Развлечения': ['кино', 'кинотеатр', 'театр', 'концерт', 'музей', 'зоопарк', 'аттракцион', 'боулинг', 'стриминг', 'подписка на фильмы'],
-    'Другое': ['коммунальные услуги', 'жкх', 'связь', 'мобильный оператор', 'mobile operator', 'интернет провайдер', 'почтовые услуги'],
+    'Коммунальные услуги, связь и интернет': ['коммунальные услуги', 'жкх', 'связь', 'мобильный оператор', 'mobile operator', 'интернет провайдер'],
 }
 
 
@@ -49,7 +50,7 @@ def categorize_transactions(df, model=None):
         category = category_by_keywords(description)
         if category == UNKNOWN and model is not None:
             from processing.ml_classification import predict_category
-            category = predict_category(description, model)
+            category = canonical_category(predict_category(description, model))
         return category
 
     result.loc[missing, 'category'] = result.loc[missing, 'description'].map(classify).to_numpy()
@@ -71,6 +72,9 @@ def set_category(df, index, category):
 def transfer_mask(df):
     category = df['category'].fillna('').astype(str).str.casefold() if 'category' in df else pd.Series('', index=df.index)
     description = df['description'].fillna('').astype(str).str.casefold()
-    return category.map(lambda text: bool(re.search(r'перевод|transfer', text))).astype(bool) | description.map(
+    transfers = category.map(lambda text: bool(re.search(r'перевод|transfer', text))).astype(bool) | description.map(
         lambda text: bool(re.search(r'\bперевод\w*\b|\btransfer\b', text))
     ).astype(bool)
+    if 'is_category_manual' in df:
+        transfers &= ~df['is_category_manual'].fillna(False).astype(bool)
+    return transfers

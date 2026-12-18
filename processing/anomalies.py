@@ -19,14 +19,17 @@ def find_anomalies(df, min_history=4):
             row = group.iloc[position]
             history = group['expense'].iloc[[i for i in range(len(group)) if i != position]]
             median = history.median()
-            mad = (history - median).abs().median()
-            threshold = max(3 * median, median + 3 * 1.4826 * mad)
+            q1 = history.quantile(0.25, interpolation='linear')
+            q3 = history.quantile(0.75, interpolation='linear')
+            threshold = q3 + 1.5 * (q3 - q1)
             if row['expense'] > threshold:
                 record = row.drop(labels='expense').to_dict()
                 record['reason'] = (f"Расход {row['expense']:.2f} {row['currency']} превышает "
                                     f"порог {threshold:.2f}; медиана категории {median:.2f} "
                                     f"по {len(history)} другим операциям")
                 record['median'] = float(median)
+                record['q1'] = float(q1)
+                record['q3'] = float(q3)
                 record['threshold'] = float(threshold)
                 record['history_count'] = len(history)
                 records.append(record)

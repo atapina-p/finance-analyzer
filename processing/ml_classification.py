@@ -12,6 +12,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
 
 from processing.categories import CATEGORIES, UNKNOWN, category_by_keywords, normalize_description
+from database.category_names import canonical_category
 
 
 DATA_PATH = Path(__file__).resolve().with_name('training_transactions.csv')
@@ -57,10 +58,10 @@ def predict_category(description, model, min_confidence=0.45):
 
 
 def evaluate(test, model):
-    actual = test['category'].tolist()
+    actual = [canonical_category(value) for value in test['category']]
     predictions = {
         'keywords': [category_by_keywords(text) for text in test['text']],
-        'ml': [predict_category(text, model) for text in test['text']],
+        'ml': [canonical_category(predict_category(text, model)) for text in test['text']],
     }
     labels = CATEGORIES + [UNKNOWN]
     results = {}

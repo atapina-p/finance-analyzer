@@ -20,7 +20,7 @@ def get_analytics_data(db: Session, date_from: date | None = None, date_to: date
         statement = statement.where(Transaction.date <= datetime.combine(date_to, time.max))
     transactions = db.scalars(statement).all()
 
-    columns = ["id", "date", "description", "category", "bank_category", "amount", "currency"]
+    columns = ["id", "date", "description", "category", "bank_category", "amount", "currency", "is_category_manual"]
     df = pd.DataFrame([{
         "id": t.id,
         "date": t.date,
@@ -28,7 +28,8 @@ def get_analytics_data(db: Session, date_from: date | None = None, date_to: date
         "category": t.category.name if t.category else (t.bank_category or UNKNOWN),
         "bank_category": t.bank_category,
         "amount": t.amount / 100 if t.type == "income" else -t.amount / 100,
-        "currency": t.currency
+        "currency": t.currency,
+        "is_category_manual": t.is_category_manual
     } for t in transactions], columns=columns)
 
     df["date"] = pd.to_datetime(df["date"])

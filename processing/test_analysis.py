@@ -37,7 +37,7 @@ class TransactionTests(unittest.TestCase):
             result = process_transactions(path)
             self.assertEqual(result['statistics']['income'], 1000)
             self.assertEqual(result['statistics']['expenses'], 300)
-            self.assertEqual(result['statistics']['by_category'], {'Кафе': 200, 'Продукты': 100})
+            self.assertEqual(result['statistics']['by_category'], {'Кафе и рестораны': 200, 'Продукты': 100})
 
     def test_invalid_files_and_rows(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -68,8 +68,8 @@ class TransactionTests(unittest.TestCase):
         result = categorize_transactions(cleaned)
         self.assertEqual(result.iloc[0]['category'], 'Продукты')
         self.assertEqual(category_by_keywords('НЕИЗВЕСТНЫЙ МАГАЗИН'), UNKNOWN)
-        corrected = set_category(result, 0, 'Покупки')
-        self.assertEqual(categorize_transactions(corrected).loc[0, 'category'], 'Покупки')
+        corrected = set_category(result, 0, 'Путешествия')
+        self.assertEqual(categorize_transactions(corrected).loc[0, 'category'], 'Путешествия')
         self.assertEqual(result.loc[0, 'category'], 'Продукты')
         with self.assertRaises(ValueError):
             set_category(result, 0, 'неверная категория')
@@ -85,10 +85,10 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(result['transactions'].loc[4, 'category'], UNKNOWN)
         unchanged = apply_category_corrections(result, {})
         self.assertEqual(unchanged['statistics'], result['statistics'])
-        corrected = apply_category_corrections(result, {0: 'Покупки', 4: 'Здоровье'})
-        self.assertEqual(corrected['transactions'].loc[0, 'category'], 'Покупки')
-        self.assertEqual(corrected['transactions'].loc[4, 'category'], 'Здоровье')
-        self.assertEqual(corrected['statistics']['by_category'], {'Кафе': 200, 'Покупки': 100, 'Здоровье': 50})
+        corrected = apply_category_corrections(result, {0: 'Путешествия', 4: 'Здоровье и красота'})
+        self.assertEqual(corrected['transactions'].loc[0, 'category'], 'Путешествия')
+        self.assertEqual(corrected['transactions'].loc[4, 'category'], 'Здоровье и красота')
+        self.assertEqual(corrected['statistics']['by_category'], {'Кафе и рестораны': 200, 'Путешествия': 100, 'Здоровье и красота': 50})
         self.assertEqual(corrected['statistics']['expenses'], 350)
         self.assertEqual(result['transactions'].loc[0, 'category'], 'Продукты')
         self.assertEqual(result['transactions'].loc[4, 'category'], UNKNOWN)
@@ -113,7 +113,7 @@ class TransactionTests(unittest.TestCase):
         self.assertAlmostEqual(result['statistics']['income'], 34500)
         self.assertAlmostEqual(result['statistics']['expenses'], 31018.81)
         self.assertAlmostEqual(result['statistics']['by_category']['Супермаркеты'], 8708.15)
-        self.assertEqual(len(result['anomalies']), 4)
+        self.assertEqual(result['anomalies'], [])
         comparison = compare_periods(result['transactions'], '2026-10-01', '2026-10-15',
                                      '2026-10-16', '2026-10-31')
         self.assertAlmostEqual(comparison['first']['expenses'], 17385.77)
@@ -122,8 +122,8 @@ class TransactionTests(unittest.TestCase):
         without_categories = result['transactions'].copy()
         without_categories['category'] = UNKNOWN
         classified = categorize_transactions(without_categories)
-        self.assertTrue(classified.loc[classified['description'].str.contains('MAGAZIN ODEZHDY'), 'category'].eq('Покупки').all())
-        self.assertTrue(classified.loc[classified['description'].str.contains('MOBILE OPERATOR'), 'category'].eq('Другое').all())
+        self.assertTrue(classified.loc[classified['description'].str.contains('MAGAZIN ODEZHDY'), 'category'].eq('Другое').all())
+        self.assertTrue(classified.loc[classified['description'].str.contains('MOBILE OPERATOR'), 'category'].eq('Коммунальные услуги, связь и интернет').all())
         self.assertTrue(classified.loc[classified['description'].str.contains('QR-коду'), 'category'].eq(UNKNOWN).all())
 
     def test_statistics_and_period_comparison(self):
@@ -152,9 +152,30 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(anomalies[0]['amount'], -1500)
         self.assertIn('медиана', anomalies[0]['reason'])
         result = {'transactions': data, 'statistics': analyze_expenses(data), 'anomalies': anomalies}
-        corrected = apply_category_corrections(result, {4: 'Покупки'})
+        corrected = apply_category_corrections(result, {4: 'Путешествия'})
         self.assertEqual(corrected['anomalies'], [])
         self.assertEqual(len(result['anomalies']), 1)
+
+    def test_anomaly_quartile_fence_and_small_samples(self):
+        data = pd.DataFrame({
+            'description': ['Магазин'] * 6,
+            'category': ['Продукты'] * 6,
+            'amount': [-100, -200, -300, -400, -700, -701],
+            'currency': ['RUB'] * 6,
+        })
+        # Для 701: 25-й и 75-й процентили остальных расходов — 200 и 400.
+        # Граница 400 + 1,5 × (400 − 200) = 700; равная ей сумма не превышает её.
+        anomaly = next(a for a in find_anomalies(data) if a['amount'] == -701)
+        self.assertEqual((anomaly['q1'], anomaly['q3'], anomaly['threshold']), (200, 400, 700))
+        equal_boundary = data.copy()
+        equal_boundary.loc[5, 'amount'] = -700
+        self.assertEqual(find_anomalies(equal_boundary), [])
+        self.assertEqual(find_anomalies(data.iloc[:4]), [])
+
+        identical = data.iloc[:5].copy()
+        identical['amount'] = [-100, -100, -100, -100, -101]
+        anomaly = find_anomalies(identical)[0]
+        self.assertEqual((anomaly['q1'], anomaly['q3'], anomaly['threshold']), (100, 100, 100))
 
     def test_model_and_group_split(self):
         data = pd.read_csv(DATA_PATH, sep=';', encoding='utf-8-sig')

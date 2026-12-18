@@ -16,6 +16,14 @@ class CategoryResponse(BaseModel):
 class TransactionCategoryUpdate(BaseModel):
     category_id: int = Field(gt=0)
 
+
+class BulkTransactionSelection(BaseModel):
+    transaction_ids: list[int] = Field(min_length=1, max_length=1000)
+
+
+class BulkCategoryUpdate(TransactionCategoryUpdate, BulkTransactionSelection):
+    pass
+
 # схема ответа с финансовой операцией
 class TransactionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -87,6 +95,8 @@ class AnomalyResponse(BaseModel):
     currency: str
     reason: str
     median: float
+    q1: float
+    q3: float
     threshold: float
     history_count: int
 
