@@ -62,6 +62,8 @@ class AnalyticsSummaryResponse(BaseModel):
     expenses: float
     average_purchase: float
     by_category: dict[str, float]
+    income_by_category: dict[str, float]
+    income_by_source: dict[str, float]
     by_day: dict[str, float]
     by_month: dict[str, float]
     largest_categories: dict[str, float]
@@ -72,6 +74,8 @@ class ComparisonResponse(BaseModel):
     second: AnalyticsSummaryResponse
     difference: float
     change_percent: float | None
+    income_difference: float
+    income_change_percent: float | None
 
 # схема необычной операции
 class AnomalyResponse(BaseModel):
@@ -82,6 +86,9 @@ class AnomalyResponse(BaseModel):
     amount: float
     currency: str
     reason: str
+    median: float
+    threshold: float
+    history_count: int
 
 # отдельный расход за день
 class DailyExpenseResponse(BaseModel):
@@ -99,3 +106,37 @@ class DailyDetailsResponse(BaseModel):
     count: int
     by_category: dict[str, float]
     transactions: list[DailyExpenseResponse]
+
+# ручное добавление операции (сумма в копейках)
+class TransactionCreate(BaseModel):
+    date: datetime
+    description: str = Field(min_length=1, max_length=500)
+    amount: int = Field(gt=0, le=100_000_000_000_000)
+    bank: str = Field(min_length=1, max_length=50)
+    type: Literal["income", "expense"]
+    category_id: int | None = Field(default=None, gt=0)
+    income_source: str | None = Field(default=None, max_length=100)
+
+class TransactionPageResponse(BaseModel):
+    items: list[TransactionResponse]
+    total: int
+    income: int
+    expenses: int
+
+class AvailablePeriodResponse(BaseModel):
+    date_from: DateType | None
+    date_to: DateType | None
+
+class UploadedFileResponse(BaseModel):
+    id: int
+    filename: str
+    uploaded_at: datetime
+    transaction_count: int
+    date_from: datetime | None
+    date_to: datetime | None
+    bank: str | None
+
+class DeleteFileResponse(BaseModel):
+    message: str
+    file_id: int
+    deleted_transactions: int

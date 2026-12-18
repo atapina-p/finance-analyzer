@@ -1,6 +1,6 @@
 from datetime import datetime, date
 from typing import Literal
-from sqlalchemy import select
+from sqlalchemy import select, func, case, delete
 from sqlalchemy.orm import Session, selectinload
 from database.models import Transaction, Category, UploadedFile
 
@@ -85,42 +85,44 @@ def get_transaction(db: Session, transaction_id: int) -> Transaction | None:
     )
     return db.scalar(statement)
 
+# общие условия фильтрации для списка и итоговой статистики
+def transaction_filters(date_from=None, date_to=None, category_id=None, transaction_type=None):
+    conditions = []
+    if date_from is not None:
+        conditions.append(Transaction.date >= date_from)
+    if date_to is not None:
+        conditions.append(Transaction.date <= date_to)
+    if category_id is not None:
+        conditions.append(Transaction.category_id == category_id)
+    if transaction_type is not None:
+        conditions.append(Transaction.type == transaction_type)
+    return conditions
+
 # получение списка транзакций
 def get_transactions(db: Session, date_from: datetime | None = None,
-                     date_to: datetime | None = None,
-                     category_id: int | None = None,
+                     date_to: datetime | None = None, category_id: int | None = None,
                      transaction_type: Literal["income", "expense"] | None = None,
                      sort_by: Literal["date", "amount"] = "date",
-                     descending: bool = True, offset: int = 0,
-                     limit: int = 100) -> list[Transaction]:
-    statement = select(Transaction).options(selectinload(Transaction.category))
-
-    # фильтрация по датам
-    if date_from is not None:
-        statement = statement.where(Transaction.date >= date_from)
-    if date_to is not None:
-        statement = statement.where(Transaction.date <= date_to)
-
-    # фильтрация по категории
-    if category_id is not None:
-        statement = statement.where(Transaction.category_id == category_id)
-
-    # фильтрация по типу операции
-    if transaction_type is not None:
-        statement = statement.where(Transaction.type == transaction_type)
-
-    # выбор поля для сортировки
+                     descending: bool = True, offset: int = 0, limit: int = 100) -> list[Transaction]:
+    conditions = transaction_filters(date_from, date_to, category_id, transaction_type)
+    statement = select(Transaction).options(selectinload(Transaction.category)).where(*conditions)
     sort_column = Transaction.amount if sort_by == "amount" else Transaction.date
-
-    # направление сортировки
     if descending:
         statement = statement.order_by(sort_column.desc(), Transaction.id.desc())
     else:
         statement = statement.order_by(sort_column.asc(), Transaction.id.asc())
+    return list(db.scalars(statement.offset(offset).limit(limit)).all())
 
-    # ограничение количества записей
-    statement = statement.offset(offset).limit(limit)
-    return list(db.scalars(statement).all())
+# итоги по всем операциям, соответствующим фильтрам
+def get_transaction_totals(db: Session, date_from=None, date_to=None, category_id=None, transaction_type=None):
+    conditions = transaction_filters(date_from, date_to, category_id, transaction_type)
+    statement = select(
+        func.count(Transaction.id),
+        func.coalesce(func.sum(case((Transaction.type == "income", Transaction.amount), else_=0)), 0),
+        func.coalesce(func.sum(case((Transaction.type == "expense", Transaction.amount), else_=0)), 0)
+    ).where(*conditions)
+    total, income, expenses = db.execute(statement).one()
+    return {"total": total, "income": income, "expenses": expenses}
 
 # ручное изменение категории операции
 def update_transaction_category(db: Session, transaction_id: int,
@@ -145,3 +147,34 @@ def delete_transaction(db: Session, transaction_id: int) -> bool:
     db.delete(transaction)
     db.flush()
     return True
+
+# служебная запись для ручных операций; не является банковской выпиской
+MANUAL_FILE_HASH = "manual"
+
+def get_manual_source(db: Session) -> UploadedFile:
+    source = get_uploaded_file_by_hash(db, MANUAL_FILE_HASH)
+    if source is None:
+        source = create_uploaded_file(db, "Ручной ввод", MANUAL_FILE_HASH)
+    return source
+
+# список загруженных выписок с числом оставшихся операций
+def get_uploaded_files(db: Session) -> list[dict]:
+    statement = select(
+        UploadedFile.id, UploadedFile.filename, UploadedFile.uploaded_at,
+        func.count(Transaction.id).label("transaction_count"),
+        func.min(Transaction.date).label("date_from"),
+        func.max(Transaction.date).label("date_to"),
+        func.min(Transaction.bank).label("bank")
+    ).outerjoin(Transaction, Transaction.source_file_id == UploadedFile.id)
+    statement = statement.where(UploadedFile.file_hash != MANUAL_FILE_HASH)
+    statement = statement.group_by(UploadedFile.id).order_by(UploadedFile.uploaded_at.desc(), UploadedFile.id.desc())
+    return [dict(row) for row in db.execute(statement).mappings()]
+
+# удаление выписки и принадлежащих ей операций
+def delete_uploaded_file(db: Session, file_id: int) -> int | None:
+    source = db.get(UploadedFile, file_id)
+    if source is None or source.file_hash == MANUAL_FILE_HASH:
+        return None
+    result = db.execute(delete(Transaction).where(Transaction.source_file_id == file_id))
+    db.execute(delete(UploadedFile).where(UploadedFile.id == file_id))
+    return result.rowcount

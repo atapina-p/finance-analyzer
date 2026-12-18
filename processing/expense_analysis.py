@@ -19,6 +19,10 @@ def select_currency(df, currency=None):
 def analyze_expenses(df, currency=None):
     data, currency = select_currency(df, currency)
     data = data.loc[~transfer_mask(data)].copy()
+    income = data.loc[data['amount'] > 0].copy()
+    income['category'] = income['category'].fillna('Не определено').replace('', 'Не определено')
+    income_by_category = income.groupby('category')['amount'].sum().sort_values(ascending=False)
+    income_by_source = income.groupby('description')['amount'].sum().sort_values(ascending=False)
     expenses = data.loc[data['amount'] < 0].copy()
     expenses['expense'] = -expenses['amount']
     expenses['category'] = expenses['category'].fillna('Не определено').replace('', 'Не определено')
@@ -31,6 +35,8 @@ def analyze_expenses(df, currency=None):
         'expenses': float(expenses['expense'].sum()),
         'average_purchase': float(expenses['expense'].mean()) if not expenses.empty else 0.0,
         'by_category': by_category.to_dict(),
+        'income_by_category': income_by_category.to_dict(),
+        'income_by_source': income_by_source.to_dict(),
         'by_day': by_day.to_dict(),
         'by_month': by_month.to_dict(),
         'largest_categories': by_category.head(3).to_dict(),
@@ -46,9 +52,12 @@ def compare_periods(df, first_start, first_end, second_start, second_end, curren
     first = analyze_expenses(data.loc[dates.between(first_start.normalize(), first_end.normalize())], currency)
     second = analyze_expenses(data.loc[dates.between(second_start.normalize(), second_end.normalize())], currency)
     difference = second['expenses'] - first['expenses']
+    income_difference = second['income'] - first['income']
     return {
         'first': first,
         'second': second,
         'difference': difference,
         'change_percent': difference / first['expenses'] * 100 if first['expenses'] else None,
+        'income_difference': income_difference,
+        'income_change_percent': income_difference / first['income'] * 100 if first['income'] else None,
     }
