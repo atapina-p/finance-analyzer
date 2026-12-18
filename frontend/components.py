@@ -44,9 +44,9 @@ def metric_cards(metrics: list[tuple[str, str]]):
     """ + f'<div class="finance-metrics">{cards}</div>')
 
 # отображение расходов по категориям
-def category_list(data: dict, total: float):
+def category_list(data: dict, total: float, show_percent: bool = True, share_label: str = "от расходов"):
     if not data:
-        st.info("Нет расходов за выбранный период")
+        st.info("Нет данных за выбранный период")
         return
 
     rows = ""
@@ -54,6 +54,7 @@ def category_list(data: dict, total: float):
         percent = min(amount / total * 100, 100) if total > 0 else 0
         value = f"{amount:,.2f}".replace(",", " ").replace(".", ",")
 
+        percent_text = f'<div class="finance-category-percent">{percent:.1f}% {escape(share_label)}</div>' if show_percent else ""
         rows += f"""
             <div class="finance-category">
                 <div class="finance-category-header">
@@ -63,7 +64,7 @@ def category_list(data: dict, total: float):
                 <div class="finance-progress">
                     <div style="width: {percent:.2f}%"></div>
                 </div>
-                <div class="finance-category-percent">{percent:.1f}% от расходов</div>
+                {percent_text}
             </div>
         """
 

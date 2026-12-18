@@ -1,6 +1,6 @@
 from datetime import date, datetime, time
 import pandas as pd
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session, selectinload
 from database.models import Transaction
 from processing.categories import UNKNOWN, transfer_mask
@@ -41,7 +41,7 @@ def get_analytics_data(db: Session, date_from: date | None = None, date_to: date
 def round_summary(summary: dict) -> dict:
     for key in ("income", "expenses", "average_purchase"):
         summary[key] = round(summary[key], 2)
-    for key in ("by_category", "by_day", "by_month", "largest_categories"):
+    for key in ("by_category", "by_day", "by_month", "largest_categories", "income_by_category", "income_by_source"):
         summary[key] = {name: round(value, 2) for name, value in summary[key].items()}
     return summary
 
@@ -59,8 +59,10 @@ def get_comparison(db: Session, first_start: date, first_end: date, second_start
     result["first"] = round_summary(result["first"])
     result["second"] = round_summary(result["second"])
     result["difference"] = round(result["difference"], 2)
-    if result["change_percent"] is not None:
-        result["change_percent"] = round(result["change_percent"], 2)
+    result["income_difference"] = round(result["income_difference"], 2)
+    for key in ("change_percent", "income_change_percent"):
+        if result[key] is not None:
+            result[key] = round(result[key], 2)
     return result
 
 # обнаружение необычных расходов
@@ -91,3 +93,8 @@ def get_day_details(db: Session, day: date) -> dict:
         "by_category": summary["by_category"],
         "transactions": transactions
     }
+
+# фактические границы доступных операций
+def get_available_period(db: Session) -> dict:
+    first, last = db.execute(select(func.min(Transaction.date), func.max(Transaction.date))).one()
+    return {"date_from": first.date() if first else None, "date_to": last.date() if last else None}

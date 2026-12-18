@@ -93,7 +93,7 @@ def daily_chart(data: dict) -> go.Figure | None:
         hovertemplate="%{x|%d.%m.%Y}<br>Расходы: %{y:,.2f} ₽<extra></extra>"
     ))
     fig.update_xaxes(tickformat="%d.%m")
-    fig.update_yaxes(ticksuffix=" ₽", rangemode="tozero")
+    fig.update_yaxes(ticksuffix=" ₽", rangemode="tozero", tickformat=",.2~f")
     return style_chart(fig)
 
 # ежемесячная динамика расходов
@@ -109,7 +109,7 @@ def monthly_chart(data: dict) -> go.Figure | None:
         hovertemplate="%{x}<br>Расходы: %{y:,.2f} ₽<extra></extra>"
     ))
     fig.update_xaxes(type="category", showgrid=False)
-    fig.update_yaxes(ticksuffix=" ₽", rangemode="tozero")
+    fig.update_yaxes(ticksuffix=" ₽", rangemode="tozero", tickformat=",.2~f")
     return style_chart(fig)
 
 # сравнение доходов и расходов за два периода
@@ -135,5 +135,5 @@ def comparison_chart(result: dict) -> go.Figure:
         )
     ])
     fig.update_layout(barmode="group", legend=dict(orientation="h", y=1.1))
-    fig.update_yaxes(ticksuffix=" ₽", rangemode="tozero")
+    fig.update_yaxes(ticksuffix=" ₽", rangemode="tozero", tickformat=",.2~f")
     return style_chart(fig, height=380)

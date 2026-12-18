@@ -1,5 +1,9 @@
 from decimal import InvalidOperation
 from typing import BinaryIO
+from pathlib import Path
+from datetime import date
+import pandas as pd
+import fitz
 from sqlalchemy.orm import Session
 from database import crud
 from database.models import Transaction
@@ -10,6 +14,8 @@ from database.utils import (
 from backend.services.classification_service import classify_transactions
 from processing.loading_csv import load
 from processing.cleaning_data import clean_transactions
+from processing.sber_pdf_to_csv import parse_pdf
+from processing.banks import PDF_BANK
 
 # ошибка повторной загрузки файла
 class DuplicateFileError(Exception):
@@ -21,13 +27,24 @@ def import_statement(db: Session, file: BinaryIO, filename: str, bank: str) -> d
     if crud.is_file_uploaded(db, file_hash):
         raise DuplicateFileError("Этот файл уже был загружен")
     file.seek(0)
-    result = load(file)
-    if result is None:
-        raise ValueError("Не удалось прочитать банковскую выписку")
-    df_main, df_full = result
+    is_pdf = Path(filename).suffix.lower() == ".pdf"
+    if is_pdf:
+        if bank.casefold() not in (PDF_BANK.casefold(), "sber", "сбер"):
+            raise ValueError("PDF пока поддерживается только для выписок Сбербанка")
+        bank = PDF_BANK
+        try:
+            df_full = pd.DataFrame(parse_pdf(file.read()))
+        except (fitz.FileDataError, InvalidOperation, RuntimeError) as error:
+            raise ValueError("Не удалось прочитать PDF-выписку") from error
+        df_main = df_full[["date", "description", "category", "amount", "currency"]]
+    else:
+        result = load(file)
+        if result is None:
+            raise ValueError("Не удалось прочитать банковскую выписку")
+        df_main, df_full = result
     cleaned_df, total, accepted, rejected, rejected_rows = (clean_transactions(df_main))
     transactions_data = []
-    for _, row in cleaned_df.iterrows():
+    for index, row in cleaned_df.iterrows():
         if row["currency"] != "RUB":
             rejected += 1
             continue
@@ -49,6 +66,13 @@ def import_statement(db: Session, file: BinaryIO, filename: str, bank: str) -> d
             "bank": bank,
             "type": transaction_type
         })
+        if is_pdf:
+            raw = df_full.loc[index]
+            transactions_data[-1].update(
+                processing_date=date.fromisoformat(raw["processing_date"]),
+                auth_code=raw["auth_code"],
+                balance_after=rubles_to_kopecks(raw["balance_after"])
+            )
     if not transactions_data:
         raise ValueError("В выписке нет корректных операций")
     uploaded_file = crud.create_uploaded_file(

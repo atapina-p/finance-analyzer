@@ -26,5 +26,8 @@ def find_anomalies(df, min_history=4):
                 record['reason'] = (f"Расход {row['expense']:.2f} {row['currency']} превышает "
                                     f"порог {threshold:.2f}; медиана категории {median:.2f} "
                                     f"по {len(history)} другим операциям")
+                record['median'] = float(median)
+                record['threshold'] = float(threshold)
+                record['history_count'] = len(history)
                 records.append(record)
     return records
