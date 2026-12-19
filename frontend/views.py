@@ -5,6 +5,7 @@ from decimal import Decimal
 from math import ceil
 from pathlib import Path
 from processing.banks import BANKS, PDF_BANK, MANUAL_BANKS
+from processing.categories import income_category
 from frontend.api_client import APIError, api_request
 from frontend.charts import (
     category_chart, daily_chart, category_colors,
@@ -78,7 +79,7 @@ def overview_page(available: tuple | None):
         ("Средняя покупка", money(summary["average_purchase"]))
     ])
 
-    st.info("Переводы не учитываются в аналитике. Чтобы учесть перевод как расход, назначьте ему категорию на странице «Транзакции».", icon="ℹ️")
+    st.info("Входящие переводы учитываются как доходы. Чтобы учесть исходящий перевод как расход, назначьте ему категорию на странице «Транзакции».", icon="ℹ️")
     with st.container(border=True):
         st.subheader("Структура расходов")
         st.markdown(f"**Всего: {money(expenses)}**")
@@ -299,7 +300,8 @@ def transactions_page(available: tuple | None):
         "ID": t["id"],
         "Дата": t["date"].replace("T", " ")[:19],
         "Описание": t["description"],
-        "Категория": t["category"]["name"] if t["category"] else (t["bank_category"] or "Не определено"),
+        "Категория": (income_category(t["bank_category"] or "Не определено") if t["type"] == "income" else
+                      (t["category"]["name"] if t["category"] else (t["bank_category"] or "Не определено"))),
         "Сумма, ₽": t["amount"] / 100 if t["type"] == "income" else -t["amount"] / 100,
         "Тип": "Доход" if t["type"] == "income" else "Расход",
         "Банк": t["bank"]

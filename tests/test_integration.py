@@ -89,7 +89,7 @@ def test_income_period_and_anomalies(client):
     assert period["date_from"] == "2026-10-01"
     assert period["date_to"] >= period["date_from"]
     summary = client.get("/analytics/summary", params=period).json()
-    assert summary["income"] == 34500
+    assert summary["income"] == 42000
     assert summary["expenses"] == 31018.81
     assert sum(summary["income_by_category"].values()) == pytest.approx(summary["income"])
     assert sum(summary["income_by_source"].values()) == pytest.approx(summary["income"])
@@ -255,6 +255,55 @@ def test_manual_category_for_transfer_is_included_in_analytics(client):
     assert client.get('/analytics/day', params={'day': '2026-10-01'}).json()['total'] == 500
     assert client.post('/transactions/classify').status_code == 200
     assert client.get('/analytics/summary').json()['expenses'] == 500
+
+
+def test_incoming_transfers_count_as_income_and_share_display_category(client, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from frontend import api_client, views
+
+    data = ('date;description;category;amount;currency\n'
+            '2026-10-01 10:00:00;Перевод от друга;Перевод СБП;100;RUB\n'
+            '2026-10-02 10:00:00;Перевод от семьи;Перевод на карту;200;RUB\n'
+            '2026-10-02 11:00:00;Возврат покупки;Возврат покупки по QR-коду;40;RUB\n'
+            '2026-10-02 12:00:00;Зарплата;Зарплата;400;RUB\n'
+            '2026-10-02 13:00:00;Перевод в банк;Перевод СБП;-50;RUB\n'
+            '2026-10-02 14:00:00;Кофейня;Кафе;-25;RUB\n')
+    response = client.post('/upload', files={'file': ('transfers.csv', data.encode('utf-8'), 'text/csv')}, data={'bank': 'Сбербанк'})
+    assert response.status_code == 201, response.text
+    summary = client.get('/analytics/summary').json()
+    assert summary['income'] == 740
+    assert summary['expenses'] == 25
+    assert summary['income_by_category'] == {'Переводы': 300, 'Зарплата': 400, 'Возврат покупки по QR-коду': 40}
+    assert summary['income_by_source']['Перевод от друга'] == 100
+    comparison = client.get('/analytics/comparison', params={
+        'first_start': '2026-10-01', 'first_end': '2026-10-01',
+        'second_start': '2026-10-02', 'second_end': '2026-10-02',
+    }).json()
+    assert comparison['first']['income'] == 100 and comparison['second']['income'] == 640
+    rows = client.get('/transactions').json()
+    assert {t['bank_category'] for t in rows if t['type'] == 'income'} >= {'Перевод СБП', 'Перевод на карту'}
+
+    def request(method, endpoint, **kwargs):
+        response = client.request(method, endpoint, **kwargs)
+        if not response.is_success:
+            raise api_client.APIError(str(response.json()))
+        return response.json()
+    monkeypatch.setattr(api_client, 'api_request', request)
+    monkeypatch.setattr(views, 'api_request', request)
+    at = AppTest.from_file(str(ROOT / 'frontend' / 'app.py'), default_timeout=20).run()
+    assert any('Входящие переводы учитываются как доходы' in info.value for info in at.info)
+    at.button(key='nav_Транзакции').click().run()
+    assert not at.exception and not at.error
+    table = at.dataframe[0].value.set_index('Описание')
+    assert table.loc['Перевод от друга', 'Категория'] == 'Переводы'
+    assert table.loc['Перевод от семьи', 'Категория'] == 'Переводы'
+    assert table.loc['Перевод в банк', 'Категория'] == 'Перевод СБП'
+
+    expense = next(t for t in rows if t['description'] == 'Перевод в банк')
+    category = next(c for c in client.get('/categories').json() if c['name'] == 'Развлечения')
+    assert client.patch(f"/transactions/{expense['id']}", json={'category_id': category['id']}).status_code == 200
+    summary = client.get('/analytics/summary').json()
+    assert summary['income'] == 740 and summary['expenses'] == 75
 
 
 def test_bulk_category_change_is_atomic_and_preserves_manual_choice(client):

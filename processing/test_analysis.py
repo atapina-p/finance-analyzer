@@ -110,7 +110,7 @@ class TransactionTests(unittest.TestCase):
         path = Path(__file__).resolve().with_name('transactions.csv')
         result = process_transactions(path, currency='RUB')
         self.assertEqual((result['total'], result['accepted'], result['rejected']), (51, 51, 0))
-        self.assertAlmostEqual(result['statistics']['income'], 34500)
+        self.assertAlmostEqual(result['statistics']['income'], 42000)
         self.assertAlmostEqual(result['statistics']['expenses'], 31018.81)
         self.assertAlmostEqual(result['statistics']['by_category']['Супермаркеты'], 8708.15)
         self.assertEqual(result['anomalies'], [])
