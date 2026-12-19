@@ -28,6 +28,15 @@ def normalize_description(description):
     return re.sub(r'\s+', ' ', text).strip()
 
 
+def income_category(name):
+    """Общее название для входящих переводов, исходное название остаётся в выписке."""
+    if pd.isna(name):
+        return name
+    if normalize_description(name) in {'перевод сбп', 'перевод на карту'}:
+        return 'Переводы'
+    return name
+
+
 def category_by_keywords(description):
     text = normalize_description(description)
     if not text or text == 'нет описания':

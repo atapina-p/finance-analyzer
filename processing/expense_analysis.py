@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from processing.categories import transfer_mask
+from processing.categories import income_category, transfer_mask
 
 
 def select_currency(df, currency=None):
@@ -18,9 +18,10 @@ def select_currency(df, currency=None):
 
 def analyze_expenses(df, currency=None):
     data, currency = select_currency(df, currency)
-    data = data.loc[~transfer_mask(data)].copy()
+    data = data.loc[~(data['amount'].lt(0) & transfer_mask(data))].copy()
     income = data.loc[data['amount'] > 0].copy()
     income['category'] = income['category'].fillna('Не определено').replace('', 'Не определено')
+    income['category'] = income['category'].map(income_category)
     income_by_category = income.groupby('category')['amount'].sum().sort_values(ascending=False)
     income_by_source = income.groupby('description')['amount'].sum().sort_values(ascending=False)
     expenses = data.loc[data['amount'] < 0].copy()

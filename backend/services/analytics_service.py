@@ -34,8 +34,8 @@ def get_analytics_data(db: Session, date_from: date | None = None, date_to: date
 
     df["date"] = pd.to_datetime(df["date"])
 
-    # исключение переводов по исходной банковской категории
-    transfers = transfer_mask(df.assign(category=df["bank_category"]))
+    # Входящие переводы учитываются как доход; исходящие — по прежнему правилу.
+    transfers = df['amount'].lt(0) & transfer_mask(df.assign(category=df["bank_category"]))
     return df.loc[~transfers].drop(columns="bank_category")
 
 # округление результатов денежных расчётов
